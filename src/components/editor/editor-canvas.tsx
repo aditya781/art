@@ -14,6 +14,29 @@ type Props = {
 /** Full-size Skia canvas that reports its size and receives the editor's touch gestures. */
 export function EditorCanvas({ gesture, onWheel, onSize, children }: Props) {
   const container = useRef<View>(null);
+  // While the settings panel slides, the canvas changes size on every frame. Passing each of those
+  // to the editor would re-render the whole scene 60 times a second, so only the size it settles at
+  // is reported. The very first size goes through at once so the picture appears without delay.
+  const reported = useRef(false);
+  const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const report = (size: { width: number; height: number }) => {
+    if (pending.current) clearTimeout(pending.current);
+    if (!reported.current) {
+      reported.current = true;
+      onSize(size);
+      return;
+    }
+    pending.current = setTimeout(() => {
+      pending.current = null;
+      onSize(size);
+    }, 90);
+  };
+  useEffect(
+    () => () => {
+      if (pending.current) clearTimeout(pending.current);
+    },
+    [],
+  );
   const wheel = useRef(onWheel);
   useEffect(() => {
     wheel.current = onWheel;
@@ -36,7 +59,7 @@ export function EditorCanvas({ gesture, onWheel, onSize, children }: Props) {
     <View
       ref={container}
       style={StyleSheet.absoluteFill}
-      onLayout={(e) => onSize({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}>
+      onLayout={(e) => report({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}>
       <GestureDetector gesture={gesture}>
         <View collapsable={false} style={StyleSheet.absoluteFill}>
           <Canvas style={StyleSheet.absoluteFill}>{children}</Canvas>

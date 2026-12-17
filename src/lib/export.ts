@@ -1,5 +1,6 @@
 import { ImageFormat, type SkImage } from '@shopify/react-native-skia';
 import { File, Paths } from 'expo-file-system';
+import { requireOptionalNativeModule } from 'expo';
 import * as Sharing from 'expo-sharing';
 
 import { UserError } from '@/store/toast';
@@ -16,14 +17,17 @@ const denied = () => new PhotosDeniedError('Photos access is off', 'Allow photos
  * Returns false when no media library is available at all.
  */
 async function saveToPhotos(uri: string): Promise<boolean> {
-  try {
-    const MediaLibrary = await import('expo-media-library');
-    const permission = await MediaLibrary.requestPermissionsAsync(true);
-    if (!permission.granted) throw denied();
-    await MediaLibrary.Asset.create(uri);
-    return true;
-  } catch (error) {
-    if (error instanceof PhotosDeniedError) throw error;
+  // Expo Go lacks the newer native module. Checking first avoids loading a module that throws on import.
+  if (requireOptionalNativeModule('ExpoMediaLibraryNext')) {
+    try {
+      const MediaLibrary = await import('expo-media-library');
+      const permission = await MediaLibrary.requestPermissionsAsync(true);
+      if (!permission.granted) throw denied();
+      await MediaLibrary.Asset.create(uri);
+      return true;
+    } catch (error) {
+      if (error instanceof PhotosDeniedError) throw error;
+    }
   }
   try {
     const Legacy = await import('expo-media-library/legacy');

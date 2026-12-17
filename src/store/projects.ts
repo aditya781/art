@@ -43,9 +43,13 @@ export type LineSettings = {
   on: boolean;
   /** 0..1, how faint a mark may be and still count as a line. */
   sensitivity: number;
-  /** Chalk or paint lighter than the surface, instead of dark marks on a light surface. */
-  light: boolean;
+  /** Each mark keeps its own colour; otherwise every mark is drawn in `color`. */
+  original: boolean;
   color: string;
+  /** A line picked from the photo, with the surface right under it; only marks like it are kept. */
+  ink: { line: string; surface: string } | null;
+  /** Drops dots of grain, texture or dust that are too small to be part of a line. */
+  specks: boolean;
 };
 
 type Base = { id: string; name: string; createdAt: number; updatedAt: number };
@@ -68,15 +72,15 @@ export type DoodleProject = Base & {
   blend: BlendId;
   doodleAdjust: Adjust;
   refAdjust: Adjust;
-  /** Missing on drawings saved before this setting existed. */
-  lines?: LineSettings;
+  /** Missing on drawings saved before this setting existed, and partial on ones saved before some of its options. */
+  lines?: Partial<LineSettings>;
 };
 
 export type Project = GridProject | DoodleProject;
 
 export const defaultAdjust: Adjust = { brightness: 0, contrast: 0, saturation: 0, tones: 0 };
 
-export const defaultLines: LineSettings = { on: false, sensitivity: 0.6, light: false, color: '#111111' };
+export const defaultLines: LineSettings = { on: false, sensitivity: 0.6, original: true, color: '#111111', ink: null, specks: true };
 
 export const defaultGrid: GridSettings = {
   cols: 6,
@@ -169,9 +173,7 @@ export const useProjects = create<State>()(
       },
       update: (id, patch) =>
         set((s) => ({
-          projects: s.projects.map((p) =>
-            p.id === id ? ({ ...p, ...patch, updatedAt: Date.now() } as Project) : p,
-          ),
+          projects: s.projects.map((p) => (p.id === id ? ({ ...p, ...patch, updatedAt: Date.now() } as Project) : p)),
         })),
       remove: (id) => set((s) => ({ projects: s.projects.filter((p) => p.id !== id) })),
     }),

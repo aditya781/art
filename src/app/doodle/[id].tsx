@@ -1,3 +1,4 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { drawAsImage, Group, useImage } from '@shopify/react-native-skia';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
@@ -20,8 +21,11 @@ import { OptionRow } from '@/components/ui/option-row';
 import { Sheet } from '@/components/ui/sheet';
 import { makeStyles, radius, space, useColors, withAlpha } from '@/constants/theme';
 import { useHydrated } from '@/hooks/use-hydrated';
+import { useSurface } from '@/hooks/use-surface';
 import { fitContent, useViewTransform } from '@/hooks/use-view-transform';
+import { measureSurface, pickInk } from '@/lib/doodle-lines';
 import { exportImage, type ExportAction } from '@/lib/export';
+import { recordWin } from '@/lib/review';
 import { flipQuad, mapPoint, placeQuad, rectToQuad, rotateQuad } from '@/lib/homography';
 import { cropImage, deleteImage, imageUri, pickImage, type ImageSource } from '@/lib/images';
 import { afterSheetCloses } from '@/lib/wait';
@@ -73,12 +77,31 @@ function DoodleEditor({ project }: { project: DoodleProject }) {
   const [busy, setBusy] = useState(false);
   const [sheet, setSheet] = useState<'export' | 'reference' | 'doodle' | null>(null);
   const [cropping, setCropping] = useState<'reference' | 'doodle' | null>(null);
+  /** Waiting for a tap on a doodle line, to keep only marks of its colour. */
+  const [picking, setPicking] = useState(false);
+
+  // Drawings saved before lines could keep their own colours stay in the one colour they were using.
+  const lines: LineSettings = { ...defaultLines, ...(project.lines && { original: false }), ...project.lines };
+  const setLines = (patch: Partial<LineSettings>) => update(id, { lines: { ...lines, ...patch } });
+  const surface = useSurface(doodle, lines.on);
 
   const fit = fitContent(size.width, size.height, W, H);
   const fitScale = fit.scale;
   const fitX = fit.x;
   const fitY = fit.y;
-  const view = useViewTransform({ width: size.width, height: size.height, enabled: !locked });
+  const pickAt = (x: number, y: number) => {
+    if (!doodle || !surface) return;
+    const ink = pickInk(doodle, surface, (x - fitX) / fitScale, (y - fitY) / fitScale);
+    if (!ink) {
+      toastError(new UserError('No line there', 'Zoom in and tap right on one of your doodle lines.'));
+      return;
+    }
+    setPicking(false);
+    setLines({ ink });
+    toast('Line colour picked');
+  };
+
+  const view = useViewTransform({ width: size.width, height: size.height, enabled: !locked, onTap: picking ? pickAt : undefined });
   const { scale, tx, ty } = view;
 
   const quad = useSharedValue<number[]>(project.quad ?? unitQuad);
@@ -206,7 +229,7 @@ function DoodleEditor({ project }: { project: DoodleProject }) {
     .onEnd(() => scheduleOnRN(saveQuad, quad.get()));
 
   const alignGesture = Gesture.Simultaneous(move, resize, turn);
-  const aligning = mode === 'align' && !!project.reference && !locked;
+  const aligning = mode === 'align' && !!project.reference && !locked && !picking;
 
   const applyQuad = (next: number[]) => {
     quad.set(withTiming(next, { duration: 260 }));
@@ -224,6 +247,7 @@ function DoodleEditor({ project }: { project: DoodleProject }) {
 
   const changeTab = (next: TabKey) => {
     setTab(next);
+    setPicking(false);
     setMode(next === 'align' ? 'align' : 'view');
   };
 
@@ -245,7 +269,8 @@ function DoodleEditor({ project }: { project: DoodleProject }) {
         deleteImage(project.doodle);
         const placed = project.reference ? placeQuad(refW, refH, next.width, next.height, 'contain', 0.8) : null;
         if (placed) quad.set(placed);
-        update(id, { doodle: next, quad: placed });
+        // A colour picked from the old photo would hide the lines of the new one.
+        update(id, { doodle: next, quad: placed, lines: { ...lines, ink: null } });
         view.reset();
       }
     } catch (error) {
@@ -261,7 +286,14 @@ function DoodleEditor({ project }: { project: DoodleProject }) {
     if (!overlay) return;
     const placed = placeQuad(W, H, overlay.width, overlay.height, 'contain', 0.8);
     quad.set(placed);
-    update(id, { doodle: overlay, reference: project.doodle, quad: placed, doodleAdjust: project.refAdjust, refAdjust: project.doodleAdjust });
+    update(id, {
+      doodle: overlay,
+      reference: project.doodle,
+      quad: placed,
+      doodleAdjust: project.refAdjust,
+      refAdjust: project.doodleAdjust,
+      lines: { ...lines, ink: null },
+    });
     view.reset();
     toast('Pictures swapped');
   };
@@ -298,9 +330,6 @@ function DoodleEditor({ project }: { project: DoodleProject }) {
     }
   };
 
-  const lines = project.lines ?? defaultLines;
-  const setLines = (patch: Partial<LineSettings>) => update(id, { lines: { ...lines, ...patch } });
-
   const referenceLayer = reference && project.reference ? { image: reference, width: refW, height: refH } : null;
 
   const runExport = async (action: ExportAction) => {
@@ -320,12 +349,14 @@ function DoodleEditor({ project }: { project: DoodleProject }) {
           opacity={project.opacity}
           blend={project.blend}
           lines={lines}
+          surface={lines.on ? (surface ?? measureSurface(doodle)) : null}
           matrix={rectToQuad(refW, refH, project.quad ?? unitQuad)}
         />
       );
       const rendered = await drawAsImage(scene, { width: W, height: H });
       if (!rendered) throw new UserError('Could not make the image', 'Please try again.');
       toast(await exportImage(rendered, action, 'doodle-grid'));
+      recordWin();
     } catch (error) {
       toastError(error);
     } finally {
@@ -352,20 +383,30 @@ function DoodleEditor({ project }: { project: DoodleProject }) {
         startCollapsed={reopened}
         busy={busy || !doodle || (!!project.reference && !reference)}
         overlay={
-          project.reference && (
-            <View style={styles.overlayRow}>
-              <Segmented
-                options={[
-                  { value: 'view', label: 'Zoom & pan' },
-                  { value: 'align', label: 'Move picture' },
-                ]}
-                value={mode}
-                onChange={setMode}
-                style={styles.modeSwitch}
-              />
-              {/* In reach straight after adding the pictures, for when they went in the wrong way round. */}
-              <Button compact icon="swap-vertical" label="Swap" onPress={swapLayers} style={styles.swap} />
+          picking ? (
+            <View style={styles.pickBar}>
+              <Ionicons name="eyedrop-outline" size={18} color={colors.text} />
+              <AppText variant="label" style={styles.pickText}>
+                Tap one of your doodle lines
+              </AppText>
+              <Button compact variant="ghost" label="Cancel" onPress={() => setPicking(false)} />
             </View>
+          ) : (
+            project.reference && (
+              <View style={styles.overlayRow}>
+                <Segmented
+                  options={[
+                    { value: 'view', label: 'Zoom & pan' },
+                    { value: 'align', label: 'Move picture' },
+                  ]}
+                  value={mode}
+                  onChange={setMode}
+                  style={styles.modeSwitch}
+                />
+                {/* In reach straight after adding the pictures, for when they went in the wrong way round. */}
+                <Button compact icon="swap-vertical" label="Swap" onPress={swapLayers} style={styles.swap} />
+              </View>
+            )
           )
         }
         canvas={
@@ -384,6 +425,7 @@ function DoodleEditor({ project }: { project: DoodleProject }) {
                       opacity={peek ? 0 : project.opacity}
                       blend={project.blend}
                       lines={lines}
+                      surface={surface}
                       matrix={matrix}
                       handles={aligning ? { corners, edges, outline, outlineWidth, outerSize, innerSize, edgeOuter, edgeInner } : null}
                     />
@@ -402,7 +444,15 @@ function DoodleEditor({ project }: { project: DoodleProject }) {
             )}
           </>
         }>
-        {tab === 'align' && <AlignPanel hasReference={!!project.reference} onAction={onAlignAction} onCrop={() => setCropping('reference')} onReplace={() => setSheet('reference')} onSwap={swapLayers} />}
+        {tab === 'align' && (
+          <AlignPanel
+            hasReference={!!project.reference}
+            onAction={onAlignAction}
+            onCrop={() => setCropping('reference')}
+            onReplace={() => setSheet('reference')}
+            onSwap={swapLayers}
+          />
+        )}
         {tab === 'blend' && (
           <BlendPanel
             opacity={project.opacity}
@@ -412,26 +462,64 @@ function DoodleEditor({ project }: { project: DoodleProject }) {
             onOpacity={(opacity) => update(id, { opacity })}
             onBlend={(blend) => update(id, { blend })}
             onPeek={setPeek}
+            onPick={() => setPicking(true)}
+            ready={!!surface}
           />
         )}
         {tab === 'adjust' && (
-          <AdjustPanel project={project} onReference={setRefAdjust} onDoodle={setDoodleAdjust} onCropDoodle={() => setCropping('doodle')} onReplaceDoodle={() => setSheet('doodle')} />
+          <AdjustPanel
+            project={project}
+            onReference={setRefAdjust}
+            onDoodle={setDoodleAdjust}
+            onCropDoodle={() => setCropping('doodle')}
+            onReplaceDoodle={() => setSheet('doodle')}
+          />
         )}
       </EditorShell>
 
-      <Sheet visible={sheet === 'export'} onClose={() => setSheet(null)} title="Export" description="Your doodle photo with the reference laid over it, exactly as aligned.">
+      <Sheet
+        visible={sheet === 'export'}
+        onClose={() => setSheet(null)}
+        title="Export"
+        description="Your doodle photo with the reference laid over it, exactly as aligned.">
         {Platform.OS === 'web' ? (
-          <OptionRow icon="download-outline" title="Download image" hint="Saves a JPEG to your downloads" tint={colors.doodle} onPress={() => runExport('save')} />
+          <OptionRow
+            icon="download-outline"
+            title="Download image"
+            hint="Saves a JPEG to your downloads"
+            tint={colors.doodle}
+            onPress={() => runExport('save')}
+          />
         ) : (
           <>
-            <OptionRow icon="download-outline" title="Save to Photos" hint="Keeps a copy in your photo library" tint={colors.doodle} onPress={() => runExport('save')} />
-            <OptionRow icon="share-outline" title="Share" hint="Send it, print it or open it in another app" tint={colors.doodle} onPress={() => runExport('share')} />
+            <OptionRow
+              icon="download-outline"
+              title="Save to Photos"
+              hint="Keeps a copy in your photo library"
+              tint={colors.doodle}
+              onPress={() => runExport('save')}
+            />
+            <OptionRow
+              icon="share-outline"
+              title="Share"
+              hint="Send it, print it or open it in another app"
+              tint={colors.doodle}
+              onPress={() => runExport('share')}
+            />
           </>
         )}
       </Sheet>
 
       {cropping === 'reference' && reference && (
-        <CropView image={reference} width={refW} height={refH} title="Crop reference" tint={colors.doodle} onCancel={() => setCropping(null)} onDone={applyCrop} />
+        <CropView
+          image={reference}
+          width={refW}
+          height={refH}
+          title="Crop reference"
+          tint={colors.doodle}
+          onCancel={() => setCropping(null)}
+          onDone={applyCrop}
+        />
       )}
       {cropping === 'doodle' && doodle && (
         <CropView image={doodle} width={W} height={H} title="Crop doodle photo" tint={colors.doodle} onCancel={() => setCropping(null)} onDone={applyCrop} />
@@ -464,6 +552,19 @@ function DoodleEditor({ project }: { project: DoodleProject }) {
 const useStyles = makeStyles((colors) => ({
   overlayRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.sm, maxWidth: '94%' },
   swap: { borderRadius: radius.pill, backgroundColor: withAlpha(colors.surface, 0.94) },
+  pickBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    maxWidth: '94%',
+    paddingLeft: space.lg,
+    paddingRight: space.xs,
+    borderRadius: radius.pill,
+    backgroundColor: withAlpha(colors.surface, 0.96),
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  pickText: { flexShrink: 1 },
   modeSwitch: { width: 250, flexShrink: 1, backgroundColor: withAlpha(colors.surface, 0.94) },
   center: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', padding: space.xl },
   prompt: {

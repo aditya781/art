@@ -44,3 +44,6 @@ example
 
 # Copied in by the postinstall script (setup-skia-web); only the web build uses it
 public/canvaskit.wasm
+
+marketing
+store-listing

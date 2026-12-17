@@ -2,9 +2,19 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, StyleSheet, useWindowDimensions, View } from 'react-native';
-// The gesture-handler scroll view lets sliders inside it claim horizontal drags.
-import { Gesture, GestureDetector, ScrollView } from 'react-native-gesture-handler';
-import Animated, { FadeIn, FadeInDown, FadeOut, ZoomIn, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  Easing,
+  FadeIn,
+  FadeInDown,
+  FadeOut,
+  ZoomIn,
+  interpolateColor,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -12,6 +22,7 @@ import { AppText } from '@/components/ui/app-text';
 import { IconButton } from '@/components/ui/buttons';
 import { PressableScale } from '@/components/ui/pressable-scale';
 import { fonts, makeStyles, radius, space, useColors, WideBreakpoint, withAlpha } from '@/constants/theme';
+import { tick } from '@/lib/haptics';
 import { exit } from '@/lib/motion';
 
 import { HoldButton } from './hold-button';
@@ -63,22 +74,106 @@ export function EditorShell<T extends string>(props: Props<T>) {
   const animatedHeight = useSharedValue(open ? panelHeight : 0);
   const dragStart = useSharedValue(0);
   const panelStyle = useAnimatedStyle(() => ({ height: animatedHeight.get() }));
+  // Height the panel is already animating to. A drag starts its own animation when the finger lifts,
+  // so the effect below must not restart it halfway through when `open` catches up.
+  const target = useSharedValue(open ? panelHeight : 0);
   useEffect(() => {
-    animatedHeight.set(withTiming(open ? panelHeight : 0, { duration: 220 }));
-  }, [open, panelHeight, animatedHeight]);
+    const to = open ? panelHeight : 0;
+    if (target.get() === to) return;
+    target.set(to);
+    animatedHeight.set(withTiming(to, { duration: 240, easing: Easing.out(Easing.cubic) }));
+  }, [open, panelHeight, animatedHeight, target]);
 
-  // The handle follows the finger: drag down to tuck the settings away, up to bring them back.
-  const dragPanel = Gesture.Pan()
-    .activeOffsetY([-6, 6])
-    .onStart(() => dragStart.set(animatedHeight.get()))
-    .onUpdate((e) => animatedHeight.set(Math.min(panelHeight, Math.max(0, dragStart.get() - e.translationY))))
-    .onEnd((e) => {
-      const h = animatedHeight.get();
-      const shouldOpen = Math.abs(e.velocityY) > 400 ? e.velocityY < 0 : h > panelHeight / 2;
-      animatedHeight.set(withTiming(shouldOpen ? panelHeight : 0, { duration: 180 }));
-      scheduleOnRN(setOpen, shouldOpen);
-    });
+  // Wrapping the scroll view in a native gesture lets sliders inside it claim horizontal drags, and
+  // lets the pull-to-close drag below run alongside its scrolling.
+  const scrollGesture = Gesture.Native();
+  const scrollY = useSharedValue(0);
+  // Read on the UI thread, so scrolling never waits on JavaScript.
+  const onScroll = useAnimatedScrollHandler((e) => scrollY.set(e.contentOffset.y));
+  // Whether the settings were already scrolled to the top when the finger went down. Only then does a
+  // downward drag pull the panel; otherwise it just scrolls, and a second drag is needed to close.
+  const startedAtTop = useSharedValue(false);
+  // 1 while a finger is moving the panel, eased so the grabber can light up and stretch.
+  const pulling = useSharedValue(0);
+  // Whether letting go now would close the panel; a tick marks each time this flips during a drag.
+  const willClose = useSharedValue(false);
+
+  // Moves the panel with the finger and gives a tick when it crosses the point where letting go closes it.
+  const follow = (h: number) => {
+    'worklet';
+    animatedHeight.set(Math.min(panelHeight, Math.max(0, h)));
+    const closing = animatedHeight.get() < panelHeight / 2;
+    if (closing !== willClose.get()) {
+      willClose.set(closing);
+      scheduleOnRN(tick);
+    }
+  };
+  const beginDrag = () => {
+    'worklet';
+    dragStart.set(animatedHeight.get());
+    willClose.set(animatedHeight.get() < panelHeight / 2);
+    pulling.set(withTiming(1, { duration: 120 }));
+  };
+
+  // Grabber: lights up in the accent colour and widens while the panel is being dragged.
+  const grabberStyle = useAnimatedStyle(() => ({
+    width: 36 + 16 * pulling.get(),
+    backgroundColor: interpolateColor(pulling.get(), [0, 1], [colors.surfaceHigher, accent]),
+  }));
+  // A line under the grabber while the list is scrolled down: the content scrolls first, the panel moves only from the top.
+  const dividerStyle = useAnimatedStyle(() => ({
+    opacity: Math.min(1, scrollY.get() / 16) * Math.min(1, animatedHeight.get() / panelHeight),
+  }));
+
+  const settle = (velocityY: number) => {
+    'worklet';
+    const h = animatedHeight.get();
+    const shouldOpen = Math.abs(velocityY) > 400 ? velocityY < 0 : h > panelHeight / 2;
+    const to = shouldOpen ? panelHeight : 0;
+    const distance = Math.abs(to - h);
+    target.set(to);
+    animatedHeight.set(
+      withTiming(to, {
+        duration: 120 + (distance / panelHeight) * 140,
+        easing: Easing.out(Easing.cubic),
+      }),
+    );
+    pulling.set(withTiming(0, { duration: 200 }));
+    scheduleOnRN(setOpen, shouldOpen);
+  };
+
+  // The handle and the tab bar follow the finger: drag down to tuck the settings away, up to bring them back.
+  // A fresh gesture per detector, since one gesture object cannot be attached to two views.
+  const dragPanel = () =>
+    Gesture.Pan()
+      .activeOffsetY([-8, 8])
+      .failOffsetX([-16, 16])
+      .onStart(beginDrag)
+      .onUpdate((e) => follow(dragStart.get() - e.translationY))
+      .onEnd((e) => settle(e.velocityY))
+      .onFinalize(() => pulling.set(withTiming(0, { duration: 200 })));
   const tapHandle = Gesture.Tap().onEnd(() => scheduleOnRN(setOpen, !open));
+
+  // Inside the settings, a downward drag that starts with the list already at the top pulls the panel
+  // closed, the way bottom sheets behave. Sideways drags are left to the sliders.
+  const pullContent = Gesture.Pan()
+    .activeOffsetY(10)
+    .failOffsetX([-12, 12])
+    .simultaneousWithExternalGesture(scrollGesture)
+    .onBegin(() => startedAtTop.set(scrollY.get() <= 0.5))
+    .onStart(() => {
+      if (startedAtTop.get()) beginDrag();
+    })
+    .onUpdate((e) => {
+      if (startedAtTop.get()) follow(dragStart.get() - e.translationY);
+    })
+    .onEnd((e) => {
+      if (startedAtTop.get()) settle(e.velocityY);
+    })
+    .onFinalize(() => {
+      startedAtTop.set(false);
+      pulling.set(withTiming(0, { duration: 200 }));
+    });
 
   const selectTab = (key: T) => {
     if (!wide && key === tab) {
@@ -105,7 +200,7 @@ export function EditorShell<T extends string>(props: Props<T>) {
   );
 
   const tabBar = (
-    <View style={[styles.tabBar, wide ? styles.tabBarWide : { paddingBottom: Math.max(insets.bottom, space.sm) }]}>
+    <View collapsable={false} style={[styles.tabBar, wide ? styles.tabBarWide : { paddingBottom: Math.max(insets.bottom, space.sm) }]}>
       {tabs.map((item) => {
         const selected = item.key === tab && (wide || open);
         return (
@@ -132,15 +227,21 @@ export function EditorShell<T extends string>(props: Props<T>) {
   );
 
   const panelContent = (
-    <ScrollView
-      style={styles.scroll}
-      contentContainerStyle={styles.panelContent}
-      keyboardShouldPersistTaps="handled"
-      showsVerticalScrollIndicator={false}>
-      <Animated.View key={tab} entering={FadeInDown.duration(200)} style={styles.panelInner}>
-        {children}
-      </Animated.View>
-    </ScrollView>
+    <GestureDetector gesture={scrollGesture}>
+      <Animated.ScrollView
+        style={styles.scroll}
+        bounces={false}
+        overScrollMode="never"
+        scrollEventThrottle={16}
+        onScroll={onScroll}
+        contentContainerStyle={styles.panelContent}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}>
+        <Animated.View key={tab} entering={FadeInDown.duration(200)} style={styles.panelInner}>
+          {children}
+        </Animated.View>
+      </Animated.ScrollView>
+    </GestureDetector>
   );
 
   const canvasArea = (
@@ -208,13 +309,16 @@ export function EditorShell<T extends string>(props: Props<T>) {
       {!bare && (
         <Animated.View entering={FadeIn.duration(180)} exiting={exit(FadeOut.duration(120))} style={styles.bottomBack}>
           <View style={styles.bottom}>
-            <GestureDetector gesture={Gesture.Race(dragPanel, tapHandle)}>
+            <GestureDetector gesture={Gesture.Race(dragPanel(), tapHandle)}>
               <View collapsable={false} accessibilityRole="button" accessibilityLabel={open ? 'Hide settings' : 'Show settings'} style={styles.grabberArea}>
-                <View style={styles.grabber} />
+                <Animated.View style={[styles.grabber, grabberStyle]} />
+                <Animated.View pointerEvents="none" style={[styles.divider, dividerStyle]} />
               </View>
             </GestureDetector>
-            <Animated.View style={[styles.panel, panelStyle]}>{panelContent}</Animated.View>
-            {tabBar}
+            <GestureDetector gesture={pullContent}>
+              <Animated.View style={[styles.panel, panelStyle]}>{panelContent}</Animated.View>
+            </GestureDetector>
+            <GestureDetector gesture={dragPanel()}>{tabBar}</GestureDetector>
           </View>
         </Animated.View>
       )}
@@ -244,8 +348,9 @@ const useStyles = makeStyles((colors) => ({
   },
   panel: { overflow: 'hidden' },
   sideGap: { height: space.sm },
-  grabberArea: { alignItems: 'center', justifyContent: 'center', height: 28 },
+  grabberArea: { alignItems: 'center', justifyContent: 'center', height: 34 },
   grabber: { width: 36, height: 4, borderRadius: 2, backgroundColor: colors.surfaceHigher },
+  divider: { position: 'absolute', left: 0, right: 0, bottom: 0, height: StyleSheet.hairlineWidth, backgroundColor: colors.border },
   showControls: {
     flexDirection: 'row',
     alignItems: 'center',

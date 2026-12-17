@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { AdjustControls } from '@/components/editor/adjust-controls';
 import { AppText } from '@/components/ui/app-text';
@@ -31,7 +31,10 @@ export function AlignPanel({ hasReference, onAction, onCrop, onReplace, onSwap }
   }
   return (
     <Section title="Position">
-      <AppText dim>Drag the picture to move it, pinch to resize and turn it, and pull a corner dot to match the angle of your wall or paper. Pull the small bar on a side to move just that side.</AppText>
+      <AppText dim>
+        Drag the picture to move it, pinch to resize and turn it, and pull a corner dot to match the angle of your wall or paper. Pull the small bar on a side
+        to move just that side.
+      </AppText>
       <View style={styles.row}>
         <Button compact icon="contract-outline" label="Fit" onPress={() => onAction('fit')} style={styles.flex} />
         <Button compact icon="expand-outline" label="Fill" onPress={() => onAction('fill')} style={styles.flex} />
@@ -68,11 +71,16 @@ type BlendProps = {
   onOpacity: (opacity: number) => void;
   onBlend: (blend: BlendId) => void;
   onPeek: (peeking: boolean) => void;
+  /** Starts picking a line colour by tapping the photo. */
+  onPick: () => void;
+  /** Whether the surface under the doodles has been worked out, which lines only needs. */
+  ready: boolean;
 };
 
-export function BlendPanel({ opacity, blend, lines, onLines, onOpacity, onBlend, onPeek }: BlendProps) {
+export function BlendPanel({ opacity, blend, lines, onLines, onOpacity, onBlend, onPeek, onPick, ready }: BlendProps) {
   const colors = useColors();
   const tint = colors.doodle;
+  const styles = useStyles();
   return (
     <>
       <Section title="See-through">
@@ -92,13 +100,18 @@ export function BlendPanel({ opacity, blend, lines, onLines, onOpacity, onBlend,
       <Section title="Doodles">
         <ToggleRow
           label="Lines only"
-          hint="Removes the wall or paper and keeps just your doodle marks"
+          hint="Removes the wall or paper and keeps just your doodle marks, in any colour"
           value={lines.on}
           tint={tint}
           onChange={(on) => onLines({ on })}
         />
         {lines.on && (
           <>
+            {!ready && (
+              <AppText variant="caption" dim>
+                Finding your lines…
+              </AppText>
+            )}
             <Slider
               label="Sensitivity"
               value={lines.sensitivity}
@@ -110,17 +123,43 @@ export function BlendPanel({ opacity, blend, lines, onLines, onOpacity, onBlend,
               format={(v) => `${Math.round(v * 100)}%`}
               onChange={(sensitivity) => onLines({ sensitivity })}
             />
+            <AppText variant="caption" color={colors.textFaint}>
+              Raise it to catch faint pencil, lower it if the wall texture shows.
+            </AppText>
             <ToggleRow
-              label="Light marks on a dark surface"
-              hint="For chalk or light paint"
-              value={lines.light}
+              label="Remove specks"
+              hint="Hides dots of grain, texture or dust. Turn off if your doodles include dots."
+              value={lines.specks}
               tint={tint}
-              onChange={(light) => onLines({ light })}
+              onChange={(specks) => onLines({ specks })}
             />
-            <Swatches options={lineColors} value={lines.color} onChange={(color) => onLines({ color })} />
           </>
         )}
       </Section>
+      {lines.on && (
+        <Section title="Line colour" hint="For a busy wall or paper, tap one of your doodle lines and only marks of that colour are kept.">
+          {lines.ink ? (
+            <View style={styles.picked}>
+              <View style={[styles.inkDot, { backgroundColor: lines.ink.line }]} />
+              <AppText variant="label" style={styles.flex}>
+                Keeping marks of this colour
+              </AppText>
+              <Button compact variant="ghost" icon="close" label="Clear" onPress={() => onLines({ ink: null })} />
+            </View>
+          ) : (
+            <Button compact icon="eyedrop-outline" label="Tap a line to pick its colour" onPress={onPick} disabled={!ready} />
+          )}
+          <Segmented
+            options={[
+              { value: 'original', label: 'Their own colours' },
+              { value: 'one', label: 'One colour' },
+            ]}
+            value={lines.original ? 'original' : 'one'}
+            onChange={(value) => onLines({ original: value === 'original' })}
+          />
+          {!lines.original && <Swatches options={lineColors} value={lines.color} onChange={(color) => onLines({ color })} />}
+        </Section>
+      )}
       {!lines.on && (
         <Section title="Blend" hint="Multiply keeps dark doodle lines visible through the picture on light paper or walls.">
           <Chips options={blends} value={blend} onChange={onBlend} tint={tint} />
@@ -174,4 +213,6 @@ const useStyles = makeStyles((colors) => ({
   flex: { flex: 1 },
   row: { flexDirection: 'row', gap: space.sm },
   group: { gap: space.sm },
+  picked: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  inkDot: { width: 28, height: 28, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.textFaint },
 }));

@@ -56,7 +56,7 @@ GridSketch helps artists transfer a picture onto paper, canvas or a wall with ac
         <li>Photograph the whole surface straight on.</li>
         <li>Lay the reference over the photo and draw what lands on each doodle.</li>
       </ol>
-      Move, resize, rotate and correct the perspective of the reference by touch. Opacity and blend modes show the doodles through the picture.
+      Move, resize, rotate and correct the perspective of the reference by touch. Opacity and blend modes show the doodles through the picture, or <b>Lines only</b> removes the wall or paper and keeps just the doodle marks, in any colour, on any surface.
     </td>
   </tr>
 </table>

@@ -20,6 +20,7 @@ import { space, useColors } from '@/constants/theme';
 import { useHydrated } from '@/hooks/use-hydrated';
 import { fitContent, useViewTransform } from '@/hooks/use-view-transform';
 import { exportImage, type ExportAction } from '@/lib/export';
+import { recordWin } from '@/lib/review';
 import { cellKey, computeGrid } from '@/lib/grid';
 import { success } from '@/lib/haptics';
 import { cropImage, deleteImage, flipImage, imageUri, pickImage, rotateImage, type ImageSource } from '@/lib/images';
@@ -198,6 +199,7 @@ function GridEditor({ project }: { project: GridProject }) {
       const rendered = await drawAsImage(scene, { width: W, height: H });
       if (!rendered) throw new UserError('Could not make the image', 'Please try again.');
       toast(await exportImage(rendered, action, 'grid'));
+      recordWin();
     } catch (error) {
       toastError(error);
     } finally {

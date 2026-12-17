@@ -95,10 +95,11 @@ export function Slider({ label, value, min, max, step = 0, defaultValue, onChang
     }
   };
 
+  // A clearly sideways drag moves the value; anything that starts vertical belongs to the scrolling list.
   const pan = Gesture.Pan()
     .enabled(!disabled)
-    .activeOffsetX([-4, 4])
-    .failOffsetY([-12, 12])
+    .activeOffsetX([-8, 8])
+    .failOffsetY([-8, 8])
     .onStart((e) => {
       dragging.set(true);
       active.set(withSpring(1));
@@ -109,8 +110,10 @@ export function Slider({ label, value, min, max, step = 0, defaultValue, onChang
       dragging.set(false);
       active.set(withSpring(0));
     });
+  // Only a real tap jumps to a value, not a finger lifted at the end of a scroll.
   const tap = Gesture.Tap()
     .enabled(!disabled)
+    .maxDistance(8)
     .onEnd((e) => moveTo(e.x));
 
   const fillStyle = useAnimatedStyle(() => {
