@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { View, type StyleProp, type ViewStyle } from 'react-native';
-import Animated, { useAnimatedStyle, useDerivedValue, withSpring } from 'react-native-reanimated';
+import Animated, { Easing, useAnimatedStyle, useDerivedValue, withTiming } from 'react-native-reanimated';
 
 import { makeStyles, radius, useColors } from '@/constants/theme';
 
@@ -24,7 +24,8 @@ export function Segmented<T extends string | number>({ options, value, onChange,
   const index = Math.max(0, options.findIndex((o) => o.value === value));
   const itemWidth = width > 0 ? (width - PAD * 2) / options.length : 0;
 
-  const x = useDerivedValue(() => withSpring(index * itemWidth, { damping: 20, stiffness: 240 }), [index, itemWidth]);
+  // Eased rather than sprung: a spring overshoots, which pushes the pill past the ends of the bar.
+  const x = useDerivedValue(() => withTiming(index * itemWidth, { duration: 220, easing: Easing.out(Easing.cubic) }), [index, itemWidth]);
   const pillStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.get() }] }));
 
   return (

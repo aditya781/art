@@ -1,16 +1,18 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
-import { ScrollView, useWindowDimensions, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { BackHandler, ScrollView, useWindowDimensions, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SourceSheet } from '@/components/editor/source-sheet';
+import { ArtStylesLink } from '@/components/home/art-styles';
 import { ContinueCard } from '@/components/home/continue-card';
 import { HomeHeader } from '@/components/home/home-header';
 import { NewDrawingButton } from '@/components/home/new-drawing-button';
 import { NewDrawingSheet } from '@/components/home/new-drawing-sheet';
 import { ProjectCard } from '@/components/home/project-card';
 import { PrivacyPage } from '@/components/home/privacy-page';
+import { SelectBar } from '@/components/home/select-bar';
 import { SideMenu } from '@/components/home/side-menu';
 import { RenameSheet } from '@/components/home/rename-sheet';
 import { Welcome } from '@/components/home/welcome';
@@ -23,12 +25,13 @@ import { makeStyles, MaxContentWidth, radius, space, useColors, WideBreakpoint }
 import { useHydrated } from '@/hooks/use-hydrated';
 import { deleteImage, pickImage, type ImageSource } from '@/lib/images';
 import { afterSheetCloses } from '@/lib/wait';
-import { projectImages, useProjects, type Project } from '@/store/projects';
+import { methodOf, projectImages, useProjects, type Project } from '@/store/projects';
 import { toast, toastError } from '@/store/toast';
 
 type Kind = Project['kind'];
-type Filter = 'all' | Kind;
-type Dialog = { type: 'new' | 'drawer' } | { type: 'privacy'; from: 'drawer' | 'home' } | { type: 'source'; kind: Kind } | { type: 'menu' | 'rename' | 'delete'; project: Project };
+/** Art styles share one filter, however many there are. */
+type Filter = 'all' | Kind | 'art';
+type Dialog = { type: 'new' | 'drawer' | 'deleteSelected' } | { type: 'privacy'; from: 'drawer' | 'home' } | { type: 'source'; kind: Kind } | { type: 'menu' | 'rename' | 'delete'; project: Project };
 
 const GAP = space.md;
 
@@ -36,7 +39,21 @@ const filters: { value: Filter; label: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'grid', label: 'Grid' },
   { value: 'doodle', label: 'Doodle' },
+  { value: 'art', label: 'Art' },
 ];
+
+const filterTitles = { grid: 'Classic grids', doodle: 'Doodle grids', art: 'Art styles' };
+
+const emptyFilters = {
+  grid: { text: 'No classic grid drawings yet.', action: 'Start a classic grid' },
+  doodle: { text: 'No doodle grid drawings yet.', action: 'Start a doodle grid' },
+  art: { text: 'No art style drawings yet.', action: 'Browse art styles' },
+};
+
+function filterOf(project: Project): Filter {
+  const method = methodOf(project);
+  return method === 'grid' || method === 'doodle' ? method : 'art';
+}
 
 export default function HomeScreen() {
   const colors = useColors();
@@ -51,6 +68,19 @@ export default function HomeScreen() {
   const remove = useProjects((s) => s.remove);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
+  /** The ticked drawings while selecting, null when not. */
+  const [selected, setSelected] = useState<string[] | null>(null);
+  const selecting = selected !== null;
+
+  // The back button leaves selecting before it leaves the app.
+  useEffect(() => {
+    if (!selecting) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      setSelected(null);
+      return true;
+    });
+    return () => subscription.remove();
+  }, [selecting]);
 
   const wide = width >= WideBreakpoint;
   const pad = wide ? space.xxl : space.lg;
@@ -61,11 +91,29 @@ export default function HomeScreen() {
   const sorted = [...projects].sort((a, b) => b.updatedAt - a.updatedAt);
   const latest = sorted[0];
   const earlier = sorted.slice(1);
-  const shown = earlier.filter((p) => filter === 'all' || p.kind === filter);
+  // The latest drawing is already shown large above, so only a filter, which looks for something, lists it again.
+  const shown = filter === 'all' ? earlier : sorted.filter((p) => filterOf(p) === filter);
   const close = () => setDialog(null);
 
-  const open = (project: Pick<Project, 'kind' | 'id'>) =>
-    router.push({ pathname: project.kind === 'grid' ? '/grid/[id]' : '/doodle/[id]', params: { id: project.id } });
+  /** A new drawing opens on the crop screen, since a fresh photo usually needs it. */
+  const open = (project: Pick<Project, 'kind' | 'id'>, isNew = false) => {
+    setSelected(null);
+    router.push({ pathname: project.kind === 'grid' ? '/grid/[id]' : '/doodle/[id]', params: { id: project.id, ...(isNew && { crop: '1' }) } });
+  };
+
+  const toggle = (id: string) => setSelected((ids) => (ids?.includes(id) ? ids.filter((other) => other !== id) : [...(ids ?? []), id]));
+
+  const changeFilter = (next: Filter) => {
+    setFilter(next);
+    // Nothing out of sight may stay ticked, or it would be deleted along with the rest.
+    setSelected((ids) => (ids ? [] : null));
+  };
+
+  const openStyles = () => {
+    close();
+    setSelected(null);
+    router.push('/styles');
+  };
 
   const start = async (kind: Kind, source: ImageSource) => {
     close();
@@ -73,7 +121,7 @@ export default function HomeScreen() {
       await afterSheetCloses();
       const image = await pickImage(source);
       if (!image) return;
-      open({ kind, id: kind === 'grid' ? createGrid(image) : createDoodle(image) });
+      open({ kind, id: kind === 'grid' ? createGrid(image) : createDoodle(image) }, true);
     } catch (error) {
       toastError(error);
     }
@@ -81,9 +129,18 @@ export default function HomeScreen() {
 
   const confirmDelete = (project: Project) => {
     projectImages(project).forEach(deleteImage);
-    remove(project.id);
+    remove([project.id]);
     close();
     toast('Drawing deleted');
+  };
+
+  const confirmDeleteSelected = () => {
+    const chosen = projects.filter((p) => selected?.includes(p.id));
+    chosen.flatMap(projectImages).forEach(deleteImage);
+    remove(chosen.map((p) => p.id));
+    setSelected(null);
+    close();
+    toast(chosen.length === 1 ? 'Drawing deleted' : `${chosen.length} drawings deleted`);
   };
 
   if (!hydrated) return <View style={styles.root} />;
@@ -115,18 +172,31 @@ export default function HomeScreen() {
                 onMore={() => setDialog({ type: 'menu', project: latest })}
               />
             </Animated.View>
+            <Animated.View entering={FadeInDown.duration(300).delay(100)} style={styles.section}>
+              <ArtStylesLink onPress={openStyles} />
+            </Animated.View>
             {earlier.length > 0 && (
               <Animated.View entering={FadeInDown.duration(300).delay(140)} style={styles.section}>
                 <View style={wide ? styles.sectionHeader : styles.section}>
-                  <AppText variant="title" style={wide && styles.flex}>
-                    Earlier drawings
-                  </AppText>
-                  <Segmented options={filters} value={filter} onChange={setFilter} style={wide && styles.filter} />
+                  <View style={[styles.sectionHeader, wide && styles.flex]}>
+                    <AppText variant="title" style={styles.flex}>
+                      {filter === 'all' ? 'Earlier drawings' : `${filterTitles[filter]} (${shown.length})`}
+                    </AppText>
+                    {shown.length > 0 && !selected && <Button compact variant="ghost" icon="checkmark-circle-outline" label="Select" onPress={() => setSelected([])} />}
+                  </View>
+                  <Segmented options={filters} value={filter} onChange={changeFilter} style={wide && styles.filter} />
                 </View>
-                {shown.length === 0 ? (
-                  <AppText dim style={styles.noMatch}>
-                    No earlier {filter === 'grid' ? 'classic grid' : 'doodle grid'} drawings.
-                  </AppText>
+                {shown.length === 0 && filter !== 'all' ? (
+                  <View style={styles.empty}>
+                    <AppText dim style={styles.emptyText}>
+                      {emptyFilters[filter].text}
+                    </AppText>
+                    <Button
+                      icon={filter === 'art' ? 'color-palette-outline' : 'add'}
+                      label={emptyFilters[filter].action}
+                      onPress={() => (filter === 'art' ? openStyles() : setDialog({ type: 'source', kind: filter }))}
+                    />
+                  </View>
                 ) : (
                   <View style={styles.grid}>
                     {shown.map((project, index) => (
@@ -137,6 +207,8 @@ export default function HomeScreen() {
                         width={cardWidth}
                         onOpen={() => open(project)}
                         onMore={() => setDialog({ type: 'menu', project })}
+                        onSelect={() => toggle(project.id)}
+                        selected={selected?.includes(project.id)}
                       />
                     ))}
                   </View>
@@ -147,14 +219,23 @@ export default function HomeScreen() {
         ) : (
           // First time: say what the app is for and offer one clear way in.
           <View style={[styles.content, { maxWidth: MaxContentWidth - pad * 2 }]}>
-            <Welcome wide={wide} onStart={(kind) => setDialog({ type: 'source', kind })} onPrivacy={() => setDialog({ type: 'privacy', from: 'home' })} />
+            <Welcome wide={wide} onStart={start} onStyles={openStyles} onPrivacy={() => setDialog({ type: 'privacy', from: 'home' })} />
           </View>
         )}
       </ScrollView>
 
-      {latest && <NewDrawingButton onPress={() => setDialog({ type: 'new' })} />}
+      {latest && !selected && <NewDrawingButton onPress={() => setDialog({ type: 'new' })} />}
+      {selected && (
+        <SelectBar
+          count={selected.length}
+          all={shown.length > 0 && selected.length === shown.length}
+          onAll={() => setSelected(selected.length === shown.length ? [] : shown.map((p) => p.id))}
+          onDelete={() => setDialog({ type: 'deleteSelected' })}
+          onClose={() => setSelected(null)}
+        />
+      )}
 
-      <NewDrawingSheet visible={dialog?.type === 'new'} onClose={close} onStart={start} />
+      <NewDrawingSheet visible={dialog?.type === 'new'} onClose={close} onStart={start} onStyles={openStyles} />
       {/* The policy opens over the menu it was reached from, and going back returns there. */}
       <SideMenu
         visible={dialog?.type === 'drawer' || (dialog?.type === 'privacy' && dialog.from === 'drawer')}
@@ -201,6 +282,16 @@ export default function HomeScreen() {
           }}
         />
       )}
+      {dialog?.type === 'deleteSelected' && selected && (
+        <Sheet
+          visible
+          onClose={close}
+          title={selected.length === 1 ? 'Delete this drawing?' : `Delete ${selected.length} drawings?`}
+          description="They and their settings will be removed from this device. Photos in your library are not touched.">
+          <Button variant="danger" icon="trash-outline" label={selected.length === 1 ? 'Delete' : `Delete ${selected.length} drawings`} onPress={confirmDeleteSelected} />
+          <Button variant="ghost" label="Keep them" onPress={close} />
+        </Sheet>
+      )}
       {dialog?.type === 'delete' && (
         <Sheet
           visible
@@ -223,8 +314,9 @@ const useStyles = makeStyles((colors) => ({
   logo: { width: 30, height: 30, borderRadius: 9, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
   section: { gap: space.md },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  filter: { width: 210 },
-  noMatch: { paddingVertical: space.xl, textAlign: 'center' },
+  filter: { width: 280 },
+  empty: { alignItems: 'center', gap: space.md, paddingVertical: space.xl },
+  emptyText: { textAlign: 'center' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: GAP },
   fabWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
   fab: {

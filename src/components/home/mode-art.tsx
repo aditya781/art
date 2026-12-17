@@ -1,4 +1,4 @@
-import { Canvas, Circle, Group, LinearGradient, Path, RoundedRect, Skia, vec } from '@shopify/react-native-skia';
+import { Canvas, Circle, Group, LinearGradient, Path, Rect, RoundedRect, Skia, vec } from '@shopify/react-native-skia';
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Easing, useSharedValue, withDelay, withRepeat, withTiming } from 'react-native-reanimated';
@@ -57,6 +57,87 @@ export function GridArt() {
       <Picture from="#FFC24A" to="#FF6B4A" />
       <Path path={gridLines} style="stroke" strokeWidth={1.5} color="rgba(255,255,255,0.92)" end={end} />
     </ArtCanvas>
+  );
+}
+
+/** Rings that swell on one side, like a ball in the light. */
+const rings = Array.from({ length: 9 }, (_, i) => {
+  const r = 6 + i * 6.4;
+  const parts = Array.from({ length: 36 }, (_, j) => {
+    const a = (j / 36) * Math.PI * 2;
+    const b = ((j + 1.15) / 36) * Math.PI * 2;
+    const x = Math.cos(a) * r;
+    const y = Math.sin(a) * r;
+    // Distance from the bright spot at the upper left.
+    const dark = Math.min(1, Math.hypot(x + 22, y + 24) / 82);
+    return { d: `M${150 + x} ${66 + y} L${150 + Math.cos(b) * r} ${66 + Math.sin(b) * r}`, dark };
+  });
+  return parts;
+}).flat();
+const ringSteps = [1, 2, 3, 4, 5].map((step) => ({
+  width: 0.5 + step * 0.95,
+  d: rings
+    .filter((part) => Math.max(1, Math.ceil(part.dark * 5)) === step)
+    .map((part) => part.d)
+    .join(' '),
+}));
+
+/** Rows of the letter A in three strengths, which together make a heart. */
+const letterSteps = (() => {
+  const steps = ['', '', ''];
+  for (let row = 0; row < 11; row++) {
+    for (let col = 0; col < 11; col++) {
+      const x = 90 + col * 11.2;
+      const y = 6 + row * 11.2;
+      const hx = (col - 5) / 3.7;
+      const hy = (4.4 - row) / 3.7;
+      const heart = (hx * hx + hy * hy - 1) ** 3 - hx * hx * hy ** 3;
+      steps[heart < -0.12 ? 2 : heart < 0.35 ? 1 : 0] += `M${x} ${y + 8} L${x + 3.6} ${y} L${x + 7.2} ${y + 8} M${x + 1.5} ${y + 5.2} L${x + 5.7} ${y + 5.2} `;
+    }
+  }
+  return steps;
+})();
+
+/** One small framed picture of the art styles banner, 60 wide, with its middle at (x, y). */
+function Tile({ x, y, turn, children }: { x: number; y: number; turn: number; children: React.ReactNode }) {
+  return (
+    <Group transform={[{ translateX: x }, { translateY: y }, { rotate: turn }, { translateX: -33 }, { translateY: -33 }]}>
+      <RoundedRect x={1} y={4} width={66} height={66} r={12} color="rgba(20,12,70,0.28)" />
+      <RoundedRect x={0} y={0} width={66} height={66} r={12} color="#FFFFFF" />
+      <Group clip={Skia.RRectXY(Skia.XYWHRect(3, 3, 60, 60), 9, 9)}>{children}</Group>
+    </Group>
+  );
+}
+
+/** Three art styles as a fan of small pictures. Still, since it sits next to things that should get the attention first. */
+export function StylesArt({ size = 1 }: { size?: number }) {
+  const scale = 60 / 132;
+  return (
+    <Canvas style={{ width: 150 * size, height: 104 * size }}>
+      <Group transform={[{ scale: size }]}>
+        <Tile x={38} y={56} turn={-0.2}>
+          {/* A square of the picture, its right half still a negative. */}
+          <Group transform={[{ translateX: 3 - 92 * 0.56 }, { translateY: 3 - 12 * 0.56 }, { scale: 0.56 }]}>
+            <Picture from="#FFC24A" to="#FF6B4A" />
+            <Rect x={146} y={12} width={94} height={108} color="#FFFFFF" blendMode="difference" />
+          </Group>
+        </Tile>
+        <Tile x={112} y={56} turn={0.2}>
+          <Group transform={[{ translateX: 3 - 84 * scale }, { translateY: 3 }, { scale }]}>
+            <Path path={letterSteps[0]} style="stroke" strokeWidth={0.9} color="rgba(23,24,28,0.3)" />
+            <Path path={letterSteps[1]} style="stroke" strokeWidth={1.4} color="rgba(23,24,28,0.7)" />
+            <Path path={letterSteps[2]} style="stroke" strokeWidth={2.8} color="#EE5230" />
+          </Group>
+        </Tile>
+        <Tile x={75} y={46} turn={0}>
+          <Group transform={[{ translateX: 3 - 84 * scale }, { translateY: 3 }, { scale }]}>
+            {ringSteps.map(({ width, d }) => (
+              <Path key={width} path={d} style="stroke" strokeWidth={width} color="#3B2BC4" />
+            ))}
+          </Group>
+        </Tile>
+      </Group>
+    </Canvas>
   );
 }
 

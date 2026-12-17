@@ -1,11 +1,13 @@
-import { FillType, Group, Path, rect, RoundedRect, Skia, Text, type SkFont, type SkImage } from '@shopify/react-native-skia';
+import { FillType, Group, Path, rect, RoundedRect, Skia, Text, type SkFont, type SkImage, type SkTypeface } from '@shopify/react-native-skia';
 import { useMemo } from 'react';
 import type { SharedValue } from 'react-native-reanimated';
 
 import { AdjustedImage } from '@/components/editor/adjusted-image';
 import { sceneColors } from '@/constants/theme';
 import { columnName, type GridLayout } from '@/lib/grid';
-import type { Adjust, GridSettings } from '@/store/projects';
+import type { Adjust, ArtSettings, GridSettings } from '@/store/projects';
+
+import { ArtImage } from './art-image';
 
 export type Cell = { col: number; row: number };
 
@@ -14,6 +16,14 @@ type Props = {
   width: number;
   height: number;
   adjust: Adjust;
+  negative?: boolean;
+  /** Draws the photo in an art style. Needs `pixel`, and `typeface` for letters. */
+  art?: ArtSettings;
+  typeface?: SkTypeface | null;
+  /** Size of one screen pixel in image pixels. */
+  pixel?: number | SharedValue<number>;
+  /** Leaves out the grid and its labels. */
+  plain?: boolean;
   grid: GridSettings;
   layout: GridLayout;
   /** Line width in image pixels; a shared value keeps lines the same thickness while zooming. */
@@ -41,7 +51,7 @@ function LabelChip({ font, size, text, cx, cy }: { font: SkFont; size: number; t
 }
 
 /** The photo with its grid, drawn in image pixels. Used on screen and for full-resolution export. */
-export function GridScene({ image, width, height, adjust, grid, layout, strokeWidth, font, labelSize, done, focus }: Props) {
+export function GridScene({ image, width, height, adjust, negative, art, typeface = null, pixel = 1, plain = false, grid, layout, strokeWidth, font, labelSize, done, focus }: Props) {
   const { xs, ys, cellW, cellH } = layout;
 
   const lines = useMemo(() => {
@@ -86,13 +96,17 @@ export function GridScene({ image, width, height, adjust, grid, layout, strokeWi
 
   return (
     <Group clip={rect(0, 0, width, height)}>
-      <AdjustedImage image={image} width={width} height={height} adjust={adjust} />
+      {art ? (
+        <ArtImage image={image} width={width} height={height} adjust={adjust} art={art} layout={layout} typeface={typeface} pixel={pixel} />
+      ) : (
+        <AdjustedImage image={image} width={width} height={height} adjust={adjust} negative={negative} />
+      )}
       {done && done.length > 0 && <Path path={donePath} color={sceneColors.done} opacity={0.32} />}
-      {grid.diagonals && (
+      {grid.diagonals && !plain && (
         <Path path={diagonals} style="stroke" strokeWidth={strokeWidth} color={grid.color} opacity={grid.opacity * 0.55} />
       )}
-      <Path path={lines} style="stroke" strokeWidth={strokeWidth} color={grid.color} opacity={grid.opacity} />
-      {grid.labels && font && (
+      {!plain && <Path path={lines} style="stroke" strokeWidth={strokeWidth} color={grid.color} opacity={grid.opacity} />}
+      {grid.labels && font && !plain && (
         <Group>
           {xs.map((x, i) => (
             <LabelChip key={`c${i}`} font={font} size={labelSize} text={columnName(i)} cx={x + cellW / 2} cy={pad + chipH / 2} />

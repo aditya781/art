@@ -50,6 +50,7 @@ export default function RootLayout() {
       <ThemeProvider value={theme}>
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
           <Stack.Screen name="index" />
+          <Stack.Screen name="styles" />
           {/* Swipe-back would fight with panning the canvas. */}
           <Stack.Screen name="grid/[id]" options={{ gestureEnabled: false }} />
           <Stack.Screen name="doodle/[id]" options={{ gestureEnabled: false }} />

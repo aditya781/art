@@ -11,12 +11,14 @@ type Props = {
   width: number;
   height: number;
   adjust: Adjust;
+  /** Turns every colour into its opposite, like a film negative. */
+  negative?: boolean;
   opacity?: number;
   blendMode?: BlendId;
 };
 
 /** Draws an image at (0,0) with the brightness, contrast, saturation and tone-step adjustments applied. */
-export function AdjustedImage({ image, width, height, adjust, opacity = 1, blendMode = 'srcOver' }: Props) {
+export function AdjustedImage({ image, width, height, adjust, negative = false, opacity = 1, blendMode = 'srcOver' }: Props) {
   return (
     <Rect x={0} y={0} width={width} height={height} opacity={opacity} blendMode={blendMode}>
       <Shader
@@ -26,6 +28,7 @@ export function AdjustedImage({ image, width, height, adjust, opacity = 1, blend
           contrast: adjust.contrast,
           saturation: adjust.saturation,
           tones: adjust.tones,
+          negative: negative ? 1 : 0,
         }}>
         <ImageShader
           image={image}

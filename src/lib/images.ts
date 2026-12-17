@@ -63,6 +63,9 @@ export async function pickImage(source: ImageSource): Promise<ImageAsset | null>
   });
 }
 
+/** A second file of the same photo, because every drawing owns its photo and deletes it with itself. */
+export const copyImage = (asset: ImageAsset) => render(imageUri(asset));
+
 export async function rotateImage(asset: ImageAsset) {
   const next = await render(imageUri(asset), (context) => context.rotate(90));
   deleteImage(asset);

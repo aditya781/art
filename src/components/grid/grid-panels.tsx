@@ -18,11 +18,28 @@ import type { Cell } from './grid-scene';
 
 type GridProps = { grid: GridSettings; layout: GridLayout; onChange: (patch: Partial<GridSettings>) => void };
 
+function ShowGrid({ grid, onChange }: Omit<GridProps, 'layout'>) {
+  const tint = useColors().grid;
+  return (
+    <Section>
+      <ToggleRow
+        label="Show grid"
+        hint="Turn off to see, save or trace the picture without any lines. Focus still works in squares."
+        value={!grid.hidden}
+        tint={tint}
+        onChange={(on) => onChange({ hidden: !on })}
+      />
+    </Section>
+  );
+}
+
 export function GridPanel({ grid, layout, onChange }: GridProps) {
   const colors = useColors();
   const tint = colors.grid;
+  if (grid.hidden) return <ShowGrid grid={grid} onChange={onChange} />;
   return (
     <>
+      <ShowGrid grid={grid} onChange={onChange} />
       <Section title="Cells">
       <Slider label="Columns" value={grid.cols} min={2} max={30} step={1} defaultValue={6} tint={tint} onChange={(cols) => onChange({ cols })} />
       <Slider
@@ -52,6 +69,7 @@ const lineColors = ['#FFFFFF', '#111111', '#FF3B30', '#FFC24A', '#34C759', '#32A
 export function StylePanel({ grid, onChange }: Omit<GridProps, 'layout'>) {
   const colors = useColors();
   const tint = colors.grid;
+  if (grid.hidden) return <ShowGrid grid={grid} onChange={onChange} />;
   return (
     <>
       <Section title="Line colour">
@@ -121,12 +139,14 @@ export function SizePanel({ grid, layout, image, onChange }: SizeProps) {
         />
       </Section>
       <Section title="Draw this on your paper">
-        <Fact label="Grid" value={`${layout.cols} × ${layout.rows} cells`} />
-        <Fact
-          label="Each cell"
-          value={grid.square ? formatLength(cellW, grid.unit) : `${formatLength(cellW, grid.unit)} × ${formatLength(cellH, grid.unit)}`}
-          strong
-        />
+        {!grid.hidden && <Fact label="Grid" value={`${layout.cols} × ${layout.rows} cells`} />}
+        {!grid.hidden && (
+          <Fact
+            label="Each cell"
+            value={grid.square ? formatLength(cellW, grid.unit) : `${formatLength(cellW, grid.unit)} × ${formatLength(cellH, grid.unit)}`}
+            strong
+          />
+        )}
         <Fact label="Drawing area" value={`${formatLength(area.w, grid.unit)} × ${formatLength(area.h, grid.unit)}`} />
       </Section>
     </>

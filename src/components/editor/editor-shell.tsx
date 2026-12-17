@@ -48,6 +48,10 @@ type Props<T extends string> = {
   canvas: ReactNode;
   /** Floats over the bottom of the canvas. */
   overlay?: ReactNode;
+  /** Floats at the top right side of the canvas, for actions on the picture itself. */
+  tools?: ReactNode;
+  /** Told when every control is hidden to show only the picture, and when they are back. */
+  onImageOnly?: (on: boolean) => void;
   /** Controls for the active tab. */
   children: ReactNode;
 };
@@ -61,7 +65,7 @@ const SIDE_PANEL = 360;
 export function EditorShell<T extends string>(props: Props<T>) {
   const colors = useColors();
   const styles = useStyles();
-  const { title, accent, tabs, tab, onTab, locked, onLock, onBack, onExport, startCollapsed, busy, canvas, overlay, children } = props;
+  const { title, accent, tabs, tab, onTab, locked, onLock, onBack, onExport, startCollapsed, busy, canvas, overlay, tools, onImageOnly, children } = props;
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const wide = width >= WideBreakpoint || (width > height && width >= 560);
@@ -69,6 +73,10 @@ export function EditorShell<T extends string>(props: Props<T>) {
   // Image only: every control is hidden but the picture can still be zoomed and moved.
   const [imageOnly, setImageOnly] = useState(false);
   const bare = locked || imageOnly;
+  const showImageOnly = (on: boolean) => {
+    setImageOnly(on);
+    onImageOnly?.(on);
+  };
 
   const panelHeight = Math.round(Math.min(320, Math.max(190, height * 0.36)));
   const animatedHeight = useSharedValue(open ? panelHeight : 0);
@@ -193,7 +201,7 @@ export function EditorShell<T extends string>(props: Props<T>) {
       <AppText variant="heading" numberOfLines={1} style={styles.title}>
         {title}
       </AppText>
-      <IconButton icon="expand-outline" label="Show image only" onPress={() => setImageOnly(true)} />
+      <IconButton icon="expand-outline" label="Show image only" onPress={() => showImageOnly(true)} />
       <IconButton icon="lock-open-outline" label="Lock canvas" onPress={() => onLock(true)} />
       <IconButton icon="share-outline" label="Export image" onPress={onExport} background={accent} color={colors.onTint} />
     </Animated.View>
@@ -247,6 +255,11 @@ export function EditorShell<T extends string>(props: Props<T>) {
   const canvasArea = (
     <View style={styles.canvas}>
       {canvas}
+      {!bare && tools && (
+        <Animated.View entering={FadeIn.duration(180)} exiting={exit(FadeOut.duration(120))} pointerEvents="box-none" style={styles.tools}>
+          {tools}
+        </Animated.View>
+      )}
       {!bare && overlay && (
         <Animated.View entering={FadeIn.duration(180)} exiting={exit(FadeOut.duration(120))} pointerEvents="box-none" style={styles.overlay}>
           {overlay}
@@ -267,7 +280,7 @@ export function EditorShell<T extends string>(props: Props<T>) {
           exiting={exit(FadeOut.duration(120))}
           pointerEvents="box-none"
           style={[styles.overlay, { bottom: Math.max(insets.bottom, space.lg) + space.sm }]}>
-          <PressableScale accessibilityRole="button" haptic onPress={() => setImageOnly(false)} style={styles.showControls}>
+          <PressableScale accessibilityRole="button" haptic onPress={() => showImageOnly(false)} style={styles.showControls}>
             <Ionicons name="options-outline" size={18} color={colors.text} />
             <AppText variant="label">Show controls</AppText>
           </PressableScale>
@@ -334,6 +347,7 @@ const useStyles = makeStyles((colors) => ({
   title: { flex: 1, marginLeft: space.xs },
   canvas: { flex: 1, backgroundColor: colors.canvas, overflow: 'hidden' },
   overlay: { position: 'absolute', left: 0, right: 0, bottom: space.md, alignItems: 'center' },
+  tools: { position: 'absolute', right: space.md, top: space.md, gap: space.sm },
   busy: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.scrim },
   // The canvas colour shows behind the panel's rounded corners.
   bottomBack: { backgroundColor: colors.canvas },

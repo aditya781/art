@@ -47,16 +47,17 @@ const unitQuad = [0, 0, 1, 0, 1, 1, 0, 1];
 
 export default function DoodleEditorScreen() {
   const colors = useColors();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  // `crop` is set when the photo was picked a moment ago, which is when cropping is wanted most.
+  const { id, crop } = useLocalSearchParams<{ id: string; crop?: string }>();
   const hydrated = useHydrated();
   const project = useProjects((s) => s.projects.find((p) => p.id === id));
 
   if (!hydrated) return <View style={{ flex: 1, backgroundColor: colors.bg }} />;
   if (!project || project.kind !== 'doodle') return <Redirect href="/" />;
-  return <DoodleEditor project={project} />;
+  return <DoodleEditor project={project} imported={crop === '1'} />;
 }
 
-function DoodleEditor({ project }: { project: DoodleProject }) {
+function DoodleEditor({ project, imported }: { project: DoodleProject; imported: boolean }) {
   const colors = useColors();
   const styles = useStyles();
   const update = useProjects((s) => s.update);
@@ -76,7 +77,9 @@ function DoodleEditor({ project }: { project: DoodleProject }) {
   const [peek, setPeek] = useState(false);
   const [busy, setBusy] = useState(false);
   const [sheet, setSheet] = useState<'export' | 'reference' | 'doodle' | null>(null);
-  const [cropping, setCropping] = useState<'reference' | 'doodle' | null>(null);
+  const [cropping, setCropping] = useState<'reference' | 'doodle' | null>(imported ? 'doodle' : null);
+  /** The crop screen opened by itself for a photo that was just picked. */
+  const [justPicked, setJustPicked] = useState(imported);
   /** Waiting for a tap on a doodle line, to keep only marks of its colour. */
   const [picking, setPicking] = useState(false);
 
@@ -273,11 +276,18 @@ function DoodleEditor({ project }: { project: DoodleProject }) {
         update(id, { doodle: next, quad: placed, lines: { ...lines, ink: null } });
         view.reset();
       }
+      setJustPicked(true);
+      setCropping(layer);
     } catch (error) {
       toastError(error);
     } finally {
       setBusy(false);
     }
+  };
+
+  const openCrop = (layer: 'reference' | 'doodle') => {
+    setJustPicked(false);
+    setCropping(layer);
   };
 
   /** Makes the reference the base photo and the doodle photo the overlay, each keeping its own adjustments. */
@@ -307,6 +317,14 @@ function DoodleEditor({ project }: { project: DoodleProject }) {
     try {
       if (layer === 'reference' && project.reference) {
         if (area.width === refW && area.height === refH) return;
+        if (justPicked) {
+          // Not lined up with anything yet, so the cropped picture is simply placed in the middle.
+          const next = await cropImage(project.reference, area);
+          const placed = placeQuad(next.width, next.height, W, H, 'contain', 0.8);
+          quad.set(placed);
+          update(id, { reference: next, quad: placed });
+          return;
+        }
         // The part that is kept stays exactly where it was on the doodle photo.
         const m = rectToQuad(refW, refH, current);
         const right = area.x + area.width;
@@ -448,7 +466,7 @@ function DoodleEditor({ project }: { project: DoodleProject }) {
           <AlignPanel
             hasReference={!!project.reference}
             onAction={onAlignAction}
-            onCrop={() => setCropping('reference')}
+            onCrop={() => openCrop('reference')}
             onReplace={() => setSheet('reference')}
             onSwap={swapLayers}
           />
@@ -471,7 +489,7 @@ function DoodleEditor({ project }: { project: DoodleProject }) {
             project={project}
             onReference={setRefAdjust}
             onDoodle={setDoodleAdjust}
-            onCropDoodle={() => setCropping('doodle')}
+            onCropDoodle={() => openCrop('doodle')}
             onReplaceDoodle={() => setSheet('doodle')}
           />
         )}
@@ -512,6 +530,8 @@ function DoodleEditor({ project }: { project: DoodleProject }) {
 
       {cropping === 'reference' && reference && (
         <CropView
+          key={project.reference?.uri}
+          skippable={justPicked}
           image={reference}
           width={refW}
           height={refH}
@@ -522,7 +542,17 @@ function DoodleEditor({ project }: { project: DoodleProject }) {
         />
       )}
       {cropping === 'doodle' && doodle && (
-        <CropView image={doodle} width={W} height={H} title="Crop doodle photo" tint={colors.doodle} onCancel={() => setCropping(null)} onDone={applyCrop} />
+        <CropView
+          key={project.doodle.uri}
+          skippable={justPicked}
+          image={doodle}
+          width={W}
+          height={H}
+          title="Crop doodle photo"
+          tint={colors.doodle}
+          onCancel={() => setCropping(null)}
+          onDone={applyCrop}
+        />
       )}
 
       <SourceSheet

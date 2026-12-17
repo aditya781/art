@@ -66,6 +66,14 @@ GridSketch helps artists transfer a picture onto paper, canvas or a wall with ac
 | Image adjustments | Brightness, contrast, saturation and tone steps for the reference, available in both editors |
 | Crop, rotate and flip | Reframe the picture without leaving the editor |
 | Canvas lock | Freezes the view and keeps the screen awake, so the phone can sit beside the drawing |
+| Reverse art | Shows the photo as a negative to draw, then turns a photo of the finished drawing back into the real picture, with a before and after image to share |
+| Pop art | Turns the photo into simple shapes in four flat colours, with several colour sets |
+| Pixel art | Turns the photo into squares or beads in a chosen number of its own colours |
+| Cube art | Builds the photo from the colours of a puzzle cube and counts the cubes it takes |
+| Dot art | Draws the photo as rows of dots whose size follows how dark it is |
+| Wave lines | Draws the photo as wavy lines that thicken where it is dark |
+| Circle art | Redraws the photo as rings or one spiral that thicken where it is dark, with the ring spacing for the chosen paper |
+| Letter art | Writes the photo out with one letter or a name, in four strengths that can be copied by hand |
 | Export | Saves a full-resolution image to the photo library or sends it to any other app |
 | Saved drawings | Every drawing and its settings are stored automatically and can be resumed from the home screen |
 | Reminders | Optional notifications to continue an unfinished drawing, scheduled on the phone itself |

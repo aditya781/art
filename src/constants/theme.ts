@@ -58,6 +58,9 @@ export const themes = { dark, light };
 /** The logo's amber-to-coral gradient, also used for the main action button. */
 export const brandGradient = ['#FFC24A', '#FF6B4A'] as const;
 
+/** The violet of the app icon and splash screen, for the few places that introduce something. */
+export const brandViolet = ['#8876FF', '#6253EC', '#3B2BC4'] as const;
+
 /** Colours drawn on top of the user's photo. They stay the same in both themes. */
 export const sceneColors = { done: '#4ADE80', focus: '#FF6B4A', handle: '#8C7BFF' } as const;
 

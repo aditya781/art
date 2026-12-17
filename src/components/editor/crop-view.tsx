@@ -13,6 +13,7 @@ import { Button, IconButton } from '@/components/ui/buttons';
 import { Chips } from '@/components/ui/chips';
 import { Segmented } from '@/components/ui/segmented';
 import { makeStyles, space } from '@/constants/theme';
+import { zoomUnderFrame, type CropFit } from '@/lib/crop-zoom';
 import { exit } from '@/lib/motion';
 import { defaultAdjust } from '@/store/projects';
 
@@ -36,6 +37,8 @@ type Props = {
   tint: string;
   /** Extra proportions listed first, such as the paper the drawing will be made on. */
   shapes?: CropShape[];
+  /** Opened by itself right after a photo was picked: leaving it keeps the whole photo, so the button says Skip. */
+  skippable?: boolean;
   onCancel: () => void;
   onDone: (rect: CropRect) => void;
 };
@@ -44,11 +47,13 @@ type Props = {
 const MARGIN = 28;
 /** Screen distance within which a touch grabs a corner or a side. */
 const REACH = 26;
+/** Closest a resized frame may come to the edge of the screen while zoomed in. */
+const EDGE = 10;
 const MOVE = -1;
 const NONE = -2;
 
-/** Full-screen cropping: drag the frame's corners and sides, or drag inside it to move it. */
-export function CropView({ image, width: W, height: H, title, tint, shapes = [], onCancel, onDone }: Props) {
+/** Full-screen cropping: drag the frame's corners and sides, and pinch or drag the photo to zoom and move it under the frame. */
+export function CropView({ image, width: W, height: H, title, tint, shapes = [], skippable, onCancel, onDone }: Props) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -73,6 +78,11 @@ export function CropView({ image, width: W, height: H, title, tint, shapes = [],
   const frame = useSharedValue([0, 0, W, H]);
   const start = useSharedValue([0, 0, W, H]);
   const handle = useSharedValue(NONE);
+  /** Zoom and position of the photo, on top of the fit that shows all of it. */
+  const view = useSharedValue({ scale: 1, x: 0, y: 0 });
+  const startView = useSharedValue({ scale: 1, x: 0, y: 0 });
+  const startFocal = useSharedValue({ x: 0, y: 0 });
+  const fit: CropFit = { k, x: fitX, y: fitY, W, H, minSide };
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -93,17 +103,28 @@ export function CropView({ image, width: W, height: H, title, tint, shapes = [],
     const h = w / next;
     const f = [(W - w) / 2, (H - h) / 2, (W + w) / 2, (H + h) / 2];
     frame.set(withTiming(f, { duration: 220 }));
+    view.set(withTiming({ scale: 1, x: 0, y: 0 }, { duration: 220 }));
+    report(f);
+  };
+
+  const reset = () => {
+    const f = [0, 0, W, H];
+    setShape('free');
+    frame.set(withTiming(f, { duration: 220 }));
+    view.set(withTiming({ scale: 1, x: 0, y: 0 }, { duration: 220 }));
     report(f);
   };
 
   const drag = Gesture.Pan()
     .maxPointers(1)
     .onBegin((e) => {
-      const x = (e.x - fitX) / k;
-      const y = (e.y - fitY) / k;
+      const v = view.get();
+      const x = ((e.x - v.x) / v.scale - fitX) / k;
+      const y = ((e.y - v.y) / v.scale - fitY) / k;
       const f = frame.get();
-      const reach = REACH / k;
+      const reach = REACH / (k * v.scale);
       start.set(f);
+      startView.set(v);
       const xs = [f[0], f[2], f[2], f[0]];
       const ys = [f[1], f[1], f[3], f[3]];
       let found = NONE;
@@ -126,7 +147,8 @@ export function CropView({ image, width: W, height: H, title, tint, shapes = [],
             found = i + 4;
           }
         }
-        if (found === NONE && insideX && insideY) found = MOVE;
+        // Anywhere else moves the photo.
+        if (found === NONE) found = MOVE;
       }
       handle.set(found);
     })
@@ -134,28 +156,37 @@ export function CropView({ image, width: W, height: H, title, tint, shapes = [],
       const h = handle.get();
       if (h === NONE) return;
       const s = start.get();
-      const dx = e.translationX / k;
-      const dy = e.translationY / k;
+      const v = startView.get();
+      const K = k * v.scale;
+      const dx = e.translationX / K;
+      const dy = e.translationY / K;
       if (h === MOVE) {
-        const mx = Math.min(W - s[2], Math.max(-s[0], dx));
-        const my = Math.min(H - s[3], Math.max(-s[1], dy));
+        // The photo follows the finger and the frame stays still, as far as the photo still fills the frame.
+        const mx = Math.min(W - s[2], Math.max(-s[0], -dx));
+        const my = Math.min(H - s[3], Math.max(-s[1], -dy));
         frame.set([s[0] + mx, s[1] + my, s[2] + mx, s[3] + my]);
+        view.set({ scale: v.scale, x: v.x - mx * K, y: v.y - my * K });
         return;
       }
+      // The frame can grow to the edge of the photo or of the screen, whichever comes first.
+      const minX = Math.min(s[0], Math.max(0, ((EDGE - v.x) / v.scale - fitX) / k));
+      const minY = Math.min(s[1], Math.max(0, ((EDGE - v.y) / v.scale - fitY) / k));
+      const maxX = Math.max(s[2], Math.min(W, ((size.width - EDGE - v.x) / v.scale - fitX) / k));
+      const maxY = Math.max(s[3], Math.min(H, ((size.height - EDGE - v.y) / v.scale - fitY) / k));
       const movesLeft = h === 0 || h === 3 || h === 7;
       const movesRight = h === 1 || h === 2 || h === 5;
       const movesTop = h === 0 || h === 1 || h === 4;
       const movesBottom = h === 2 || h === 3 || h === 6;
-      let left = movesLeft ? Math.min(s[2] - minSide, Math.max(0, s[0] + dx)) : s[0];
-      let right = movesRight ? Math.max(s[0] + minSide, Math.min(W, s[2] + dx)) : s[2];
-      let top = movesTop ? Math.min(s[3] - minSide, Math.max(0, s[1] + dy)) : s[1];
-      let bottom = movesBottom ? Math.max(s[1] + minSide, Math.min(H, s[3] + dy)) : s[3];
+      let left = movesLeft ? Math.min(s[2] - minSide, Math.max(minX, s[0] + dx)) : s[0];
+      let right = movesRight ? Math.max(s[0] + minSide, Math.min(maxX, s[2] + dx)) : s[2];
+      let top = movesTop ? Math.min(s[3] - minSide, Math.max(minY, s[1] + dy)) : s[1];
+      let bottom = movesBottom ? Math.max(s[1] + minSide, Math.min(maxY, s[3] + dy)) : s[3];
 
       if (ratio > 0) {
         if (h < 4) {
           // A corner: the opposite corner stays put and the frame keeps its shape.
-          const roomW = movesLeft ? s[2] : W - s[0];
-          const roomH = movesTop ? s[3] : H - s[1];
+          const roomW = movesLeft ? s[2] - minX : maxX - s[0];
+          const roomH = movesTop ? s[3] - minY : maxY - s[1];
           const w = Math.min(Math.max(right - left, (bottom - top) * ratio), roomW, roomH * ratio);
           const hh = w / ratio;
           if (movesLeft) left = s[2] - w;
@@ -165,14 +196,14 @@ export function CropView({ image, width: W, height: H, title, tint, shapes = [],
         } else if (h === 5 || h === 7) {
           // A left or right side: the height follows, growing evenly above and below.
           const cy = (s[1] + s[3]) / 2;
-          const w = Math.min(right - left, 2 * Math.min(cy, H - cy) * ratio);
+          const w = Math.min(right - left, 2 * Math.min(cy - minY, maxY - cy) * ratio);
           if (movesLeft) left = s[2] - w;
           else right = s[0] + w;
           top = cy - w / ratio / 2;
           bottom = cy + w / ratio / 2;
         } else {
           const cx = (s[0] + s[2]) / 2;
-          const hh = Math.min(bottom - top, (2 * Math.min(cx, W - cx)) / ratio);
+          const hh = Math.min(bottom - top, (2 * Math.min(cx - minX, maxX - cx)) / ratio);
           if (movesTop) top = s[3] - hh;
           else bottom = s[1] + hh;
           left = cx - (hh * ratio) / 2;
@@ -182,6 +213,37 @@ export function CropView({ image, width: W, height: H, title, tint, shapes = [],
       frame.set([left, top, right, bottom]);
     })
     .onEnd(() => scheduleOnRN(report, frame.get()));
+
+  const pinch = Gesture.Pinch()
+    .onStart((e) => {
+      start.set(frame.get());
+      startView.set(view.get());
+      startFocal.set({ x: e.focalX, y: e.focalY });
+    })
+    .onUpdate((e) => {
+      // When one finger lifts, the focal point jumps to the finger that is left, which would throw the photo sideways.
+      if (e.numberOfPointers < 2) return;
+      const from = startView.get();
+      const next = zoomUnderFrame(start.get(), from, fit, from.scale * e.scale, startFocal.get(), { x: e.focalX, y: e.focalY });
+      frame.set(next.frame);
+      view.set(next.view);
+    })
+    .onEnd(() => scheduleOnRN(report, frame.get()));
+
+  /** Wheel and trackpad zoom on web. */
+  const onWheel = (x: number, y: number, deltaY: number) => {
+    const from = view.get();
+    const next = zoomUnderFrame(frame.get(), from, fit, from.scale * Math.exp(-deltaY * 0.0015), { x, y }, { x, y });
+    frame.set(next.frame);
+    view.set(next.view);
+    report(next.frame);
+  };
+
+  const transform = useDerivedValue(() => [{ translateX: view.get().x }, { translateY: view.get().y }, { scale: view.get().scale }]);
+  // Lines keep their thickness on the screen while the photo is zoomed.
+  const thin = useDerivedValue(() => 1 / (k * view.get().scale), [k]);
+  const medium = useDerivedValue(() => 1.25 / (k * view.get().scale), [k]);
+  const thick = useDerivedValue(() => 4.5 / (k * view.get().scale), [k]);
 
   const outline = useDerivedValue(() => {
     const f = frame.get();
@@ -215,8 +277,9 @@ export function CropView({ image, width: W, height: H, title, tint, shapes = [],
   // Corner brackets and a short bar on each side, as pairs of points for thick lines.
   const grips = useDerivedValue(() => {
     const [l, t, r, b] = frame.get();
-    const arm = Math.min(20 / k, (r - l) / 4, (b - t) / 4);
-    const bar = Math.min(11 / k, (r - l) / 8, (b - t) / 8);
+    const K = k * view.get().scale;
+    const arm = Math.min(20 / K, (r - l) / 4, (b - t) / 4);
+    const bar = Math.min(11 / K, (r - l) / 8, (b - t) / 8);
     const cx = (l + r) / 2;
     const cy = (t + b) / 2;
     // No helper function in here: a function defined inside a worklet does not run on the UI thread.
@@ -245,7 +308,7 @@ export function CropView({ image, width: W, height: H, title, tint, shapes = [],
   return (
     <Animated.View entering={FadeIn.duration(180)} exiting={exit(FadeOut.duration(140))} style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
       <View style={styles.bar}>
-        <IconButton icon="close" label="Cancel crop" onPress={onCancel} />
+        {skippable ? <Button compact variant="ghost" label="Skip" onPress={onCancel} /> : <IconButton icon="close" label="Cancel crop" onPress={onCancel} />}
         <View style={styles.heading}>
           <AppText variant="heading" numberOfLines={1}>
             {title}
@@ -258,17 +321,19 @@ export function CropView({ image, width: W, height: H, title, tint, shapes = [],
       </View>
 
       <View style={styles.stage}>
-        <EditorCanvas gesture={drag} onWheel={() => {}} onSize={setSize}>
+        <EditorCanvas gesture={Gesture.Simultaneous(pinch, drag)} onWheel={onWheel} onSize={setSize}>
           {size.width > 0 && (
-            <Group transform={[{ translateX: fitX }, { translateY: fitY }, { scale: k }]}>
-              <AdjustedImage image={image} width={W} height={H} adjust={defaultAdjust} />
-              <Rect rect={shadeTop} color={shade} />
-              <Rect rect={shadeBottom} color={shade} />
-              <Rect rect={shadeLeft} color={shade} />
-              <Rect rect={shadeRight} color={shade} />
-              <Points points={thirds} mode="lines" strokeWidth={1 / k} color="rgba(255,255,255,0.38)" />
-              <Rect rect={outline} style="stroke" strokeWidth={1.25 / k} color="rgba(255,255,255,0.9)" />
-              <Points points={grips} mode="lines" strokeCap="round" strokeWidth={4.5 / k} color="#FFFFFF" />
+            <Group transform={transform}>
+              <Group transform={[{ translateX: fitX }, { translateY: fitY }, { scale: k }]}>
+                <AdjustedImage image={image} width={W} height={H} adjust={defaultAdjust} />
+                <Rect rect={shadeTop} color={shade} />
+                <Rect rect={shadeBottom} color={shade} />
+                <Rect rect={shadeLeft} color={shade} />
+                <Rect rect={shadeRight} color={shade} />
+                <Points points={thirds} mode="lines" strokeWidth={thin} color="rgba(255,255,255,0.38)" />
+                <Rect rect={outline} style="stroke" strokeWidth={medium} color="rgba(255,255,255,0.9)" />
+                <Points points={grips} mode="lines" strokeCap="round" strokeWidth={thick} color="#FFFFFF" />
+              </Group>
             </Group>
           )}
         </EditorCanvas>
@@ -286,9 +351,12 @@ export function CropView({ image, width: W, height: H, title, tint, shapes = [],
             onChange={(next) => applyShape(shape, next === 'landscape')}
           />
         )}
-        <AppText variant="caption" dim>
-          Drag a corner or a side to resize the frame, or drag inside it to move it.
-        </AppText>
+        <View style={styles.footer}>
+          <AppText variant="caption" dim style={styles.hint}>
+            Pinch to zoom and drag to move the photo. Pull a corner or side to resize the frame.
+          </AppText>
+          <Button compact icon="refresh" label="Reset" disabled={shape === 'free' && box.width === W && box.height === H} onPress={reset} />
+        </View>
       </View>
     </Animated.View>
   );
@@ -299,5 +367,7 @@ const useStyles = makeStyles((colors) => ({
   bar: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.sm },
   heading: { flex: 1, alignItems: 'center', gap: 2 },
   stage: { flex: 1, backgroundColor: colors.canvas },
+  footer: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  hint: { flex: 1 },
   controls: { gap: space.md, padding: space.lg },
 }));

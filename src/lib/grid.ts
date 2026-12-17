@@ -1,4 +1,4 @@
-import type { GridSettings } from '@/store/projects';
+import type { GridProject, GridSettings } from '@/store/projects';
 
 export type GridLayout = {
   cols: number;
@@ -25,6 +25,13 @@ export function computeGrid(width: number, height: number, grid: GridSettings): 
     xs: Array.from({ length: cols }, (_, i) => i * cellW),
     ys: Array.from({ length: rows }, (_, i) => i * cellH),
   };
+}
+
+/** How many squares of a grid drawing are finished, out of how many. */
+export function squaresDone({ image, grid, done }: GridProject) {
+  const { cols, rows } = computeGrid(image.width, image.height, grid);
+  const total = cols * rows;
+  return { done: Math.min(done.length, total), total };
 }
 
 /** A, B … Z, AA, AB … */

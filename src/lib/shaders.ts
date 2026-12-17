@@ -6,10 +6,12 @@ uniform float brightness;
 uniform float contrast;
 uniform float saturation;
 uniform float tones;
+uniform float negative;
 
 half4 main(float2 xy) {
   half4 c = image.eval(xy);
-  float3 rgb = c.rgb;
+  // Turned around first, so the sliders change the picture the way it is seen.
+  float3 rgb = mix(c.rgb, 1.0 - c.rgb, negative);
   float gain = 1.0 + contrast * (contrast > 0.0 ? 1.2 : 1.0);
   rgb = (rgb - 0.5) * gain + 0.5 + brightness * 0.5;
   float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
@@ -23,7 +25,7 @@ half4 main(float2 xy) {
 
 let effect: SkRuntimeEffect | null = null;
 
-/** Brightness, contrast, saturation and tone steps in one pass. Built on first use, after Skia has loaded on web. */
+/** Negative, brightness, contrast, saturation and tone steps in one pass. Built on first use, after Skia has loaded on web. */
 export function adjustEffect() {
   if (!effect) effect = Skia.RuntimeEffect.Make(source);
   if (!effect) throw new Error('Could not compile the image adjustment shader');
