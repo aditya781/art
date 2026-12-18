@@ -112,6 +112,20 @@ To produce an installable Android APK, use the `preview` profile in `eas.json`:
 npx eas-cli@latest build --profile preview --platform android
 ```
 
+## Releasing
+
+Builds run in the cloud with [EAS](https://docs.expo.dev/build/introduction/). Raise `version` in `app.json` (and `package.json`) before each release; EAS raises the Android build number by itself.
+
+| Command | Builds |
+| --- | --- |
+| `npx eas-cli@latest build --profile preview --platform android` | An APK to install directly on a phone for testing. It cannot install over the Play Store version, and the Play rating prompt does not appear in it |
+| `npx eas-cli@latest build --profile production --platform android` | An app bundle (`.aab`) for Google Play |
+| `npx eas-cli@latest submit --platform android --latest` | Uploads the latest production build to Google Play, if a Google service account key is set up for EAS. Otherwise upload the `.aab` by hand in Play Console |
+
+A new production build goes to **Testing → Internal testing** in Play Console first. Install it from the Play Store with a tester account and check it there before releasing it to everyone: that is the only place where the code shrinking, the in-app rating prompt and the real download size can be checked.
+
+Release builds are shrunk, optimized and obfuscated by R8 (`expo-build-properties` in `app.json`, together with `plugins/with-r8-optimization.js`), as Google Play asks for. Expo Go and development builds are not, so a crash caused by R8 only shows in a release build.
+
 ## Scripts
 
 | Command | Purpose |

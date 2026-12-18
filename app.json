@@ -2,7 +2,7 @@
   "expo": {
     "name": "GridSketch",
     "slug": "gridsketch",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "default",
     "icon": "./assets/images/app-icon.png",
     "scheme": "gridsketch",
@@ -70,7 +70,18 @@
           "icon": "./assets/images/notification-icon.png",
           "color": "#6253EC"
         }
-      ]
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableMinifyInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true,
+            "extraProguardRules": "-keep class com.swmansion.worklets.** { *; }\n-keep class com.shopify.reactnative.skia.** { *; }"
+          }
+        }
+      ],
+      "./plugins/with-r8-optimization"
     ],
     "experiments": {
       "typedRoutes": true,
